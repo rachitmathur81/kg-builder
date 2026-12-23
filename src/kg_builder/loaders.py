@@ -159,7 +159,7 @@ def _read_pdf_pages(data: bytes, source: str) -> list[str]:
                 f"{source}: {count} pages is over the limit of {MAX_PDF_PAGES}. "
                 "Use a smaller source, or split this one."
             )
-        return [page.extract_text() for page in reader.pages]
+        return [_repair(page.extract_text()) for page in reader.pages]
     except SourceError:
         raise
     except (FileNotDecryptedError, DependencyError) as error:
@@ -171,6 +171,11 @@ def _read_pdf_pages(data: bytes, source: str) -> list[str]:
         raise SourceError(
             f"{source}: could not be read as a PDF. The file may be damaged."
         ) from error
+
+
+def _repair(text: str) -> str:
+    """Replace half characters, which some PDFs contain and which cannot be saved or sent."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
 def _download(url: str) -> bytes:

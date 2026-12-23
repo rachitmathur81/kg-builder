@@ -3,7 +3,7 @@ from io import BytesIO
 from urllib.error import HTTPError, URLError
 
 import pytest
-from pypdf import PdfWriter
+from pypdf import PageObject, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from kg_builder import loaders
@@ -252,6 +252,16 @@ def test_damaged_pdf_is_reported(tmp_path, content):
 
     with pytest.raises(SourceError, match="broken.pdf: could not be read as a PDF"):
         load_pdf(path)
+
+
+def test_broken_characters_in_a_pdf_are_replaced(tmp_path, monkeypatch):
+    # "\ud835" is half a character; the pair "\ud83d\ude00" is a whole one in two halves.
+    monkeypatch.setattr(PageObject, "extract_text", lambda page: "a\ud835b \ud83d\ude00")
+
+    text = load_pdf(write_pdf(tmp_path, ["Hello"]))[0].text
+
+    assert text == "a\ufffdb \U0001f600"
+    text.encode("utf-8")  # would raise an error if anything were still broken
 
 
 def test_missing_pdf_is_reported(tmp_path):
