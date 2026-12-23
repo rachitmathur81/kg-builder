@@ -1,0 +1,94 @@
+import pytest
+
+from kg_builder import extractor, pipeline
+from kg_builder.cli import main
+from kg_builder.extractor import FoundRelationship, Reply
+
+
+@pytest.fixture(autouse=True)
+def workplace(tmp_path, monkeypatch):
+    """Run each test in an empty folder, with a fake key and a fake LLM."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-real-key")
+    monkeypatch.setattr(extractor, "connect", lambda config: fake_llm)
+    (tmp_path / "a.txt").write_text("Ada founded Acme.", encoding="utf-8")
+    (tmp_path / "dull.txt").write_text("Nothing here.", encoding="utf-8")
+    return tmp_path
+
+
+def fake_llm(prompt):
+    if "Ada founded Acme." not in prompt:
+        return Reply(relationships=[])
+    fact = {
+        "start_name": "Ada",
+        "start_type": "Person",
+        "relationship_type": "FOUNDED",
+        "end_name": "Acme",
+        "end_type": "Company",
+        "segment_number": 1,
+    }
+    quotes = ["Ada founded Acme.", "This quote is invented."]
+    return Reply(relationships=[FoundRelationship(**fact, quote=quote) for quote in quotes])
+
+
+def test_good_run_writes_files_and_exits_with_zero(workplace, capsys):
+    assert main(["a.txt"]) == 0
+
+    [folder] = (workplace / "output").iterdir()
+    assert {file.name for file in folder.iterdir()} == {"graph.html", "ontology.ttl"}
+    shown = capsys.readouterr().out
+    assert "[  0%] a.txt: Reading" in shown
+    assert "[100%] a.txt: Done" in shown
+    assert "Entities:       2" in shown
+    assert "Relationships:  1" in shown
+    assert "Dropped:        1" in shown
+    assert str(folder) in shown
+
+
+def test_one_bad_source_still_writes_files_but_exits_with_an_error(workplace, capsys):
+    assert main(["a.txt", "missing.pdf"]) == 1
+
+    assert (workplace / "output").exists()
+    assert "missing.pdf: file not found" in capsys.readouterr().out
+
+
+def test_no_relationships_is_explained(workplace, capsys):
+    assert main(["dull.txt"]) == 1
+
+    assert not (workplace / "output").exists()
+    assert "No relationships were found" in capsys.readouterr().out
+
+
+def test_missing_key_stops_before_any_source_is_read(monkeypatch, capsys):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+
+    assert main(["a.txt"]) == 1
+
+    shown = capsys.readouterr()
+    assert "No API key found" in shown.err
+    assert "Reading" not in shown.out
+
+
+def test_no_source_shows_help(capsys):
+    assert main([]) == 2
+
+    shown = capsys.readouterr().out
+    assert "usage: kg-builder" in shown
+    assert "sent to Anthropic" in shown
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "message"),
+    [
+        (PermissionError("access denied"), 1, "could not be saved: access denied"),
+        (KeyboardInterrupt(), 130, "Stopped"),
+    ],
+)
+def test_interruptions_are_explained(monkeypatch, capsys, error, code, message):
+    def broken_run(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(pipeline, "run", broken_run)
+
+    assert main(["a.txt"]) == code
+    assert message in capsys.readouterr().err

@@ -1,7 +1,7 @@
 [project]
 name = "kg-builder"
 version = "0.1.0"
-description = "Add your description here"
+description = "Turn documents and web pages into a knowledge graph"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.scripts]
-kg-builder = "kg_builder:main"
+kg-builder = "kg_builder.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
@@ -29,3 +29,6 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.8",
 ]
+
+[tool.pytest.ini_options]
+filterwarnings = ["ignore:SOCKS support"]

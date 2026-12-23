@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from kg-builder!")
+"""Turn documents and web pages into a knowledge graph."""
