@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{# Only scripts marked with this file's nonce may run, and nothing may be loaded from elsewhere. #}
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{ nonce }}'; style-src 'unsafe-inline'; img-src data:">
+<title>Knowledge graph</title>
+<style>
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; padding: 24px max(3vw, 16px); background: #fff; color: #101418; font: 16px/1.5 system-ui, sans-serif; }
+h1 { margin: 0; font-size: 36px; line-height: 1.1; }
+h2 { margin: 0 0 8px; font-size: 18px; overflow-wrap: anywhere; }
+p { margin: 6px 0 16px; color: #59636d; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; height: calc(100vh - 140px); min-height: 480px; border: 1px solid #d5dade; border-radius: 8px; overflow: hidden; }
+.stage { position: relative; background: #f4f5f6; }
+#network { position: absolute; inset: 0; }
+.zoom { position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; }
+.hint { position: absolute; left: 14px; bottom: 8px; margin: 0; font-size: 14px; pointer-events: none; }
+aside { padding: 20px; border-left: 1px solid #d5dade; overflow: auto; }
+button { min-height: 44px; padding: 8px 16px; border: 1px solid #d5dade; border-radius: 6px; background: #fff; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+button:hover { border-color: #101418; }
+button:focus-visible { outline: 3px solid #ffd84a; }
+ul { margin: 0 0 16px; padding: 0; list-style: none; }
+li button { width: 100%; border-width: 1px 0 0; border-radius: 0; padding: 10px 4px; text-align: left; font-size: 14px; font-weight: 400; overflow-wrap: anywhere; }
+li button:hover { background: #f4f5f6; }
+blockquote { margin: 0 0 14px; padding: 14px; background: #ffd84a; border-radius: 6px; white-space: pre-line; overflow-wrap: anywhere; }
+blockquote footer { margin-top: 8px; font-size: 14px; font-weight: 600; }
+@media (max-width: 800px) {
+  main { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .stage { height: 440px; }
+  aside { border-left: 0; border-top: 1px solid #d5dade; }
+}
+</style>
+</head>
+<body>
+<h1>Knowledge graph</h1>
+<p>{{ summary }}</p>
+<main>
+  <div class="stage">
+    <div id="network"></div>
+    <div class="zoom">
+      <button id="zoom-in" aria-label="Zoom in">+</button>
+      <button id="zoom-out" aria-label="Zoom out">−</button>
+      <button id="fit">Show all</button>
+    </div>
+    <p class="hint">Drag to move. Select a line to see its source.</p>
+  </div>
+  <aside id="panel" aria-live="polite"></aside>
+</main>
+<script type="application/json" id="data">{{ data | tojson }}</script>
+<script nonce="{{ nonce }}">{{ vis_network }}</script>
+<script nonce="{{ nonce }}">
+// Names and quotes come from the sources, so they are only ever added as text, never as HTML.
+const data = JSON.parse(document.getElementById("data").textContent);
+const panel = document.getElementById("panel");
+const COLOURS = ["#2d6f8e", "#a8431f", "#6b4aa0", "#3d7a3a", "#a3306b", "#7a5c14", "#44525e", "#1f7a74"];
+const types = [...new Set(data.entities.map((entity) => entity.type))];
+
+// Links between the same two nodes are curved by different amounts so that all can be seen.
+const timesSeen = {};
+const edges = data.relationships.map((link, id) => {
+  const pair = [link.start, link.end].sort().join("-");
+  const before = (timesSeen[pair] = (timesSeen[pair] ?? -1) + 1);
+  const side = link.start < link.end ? 1 : -1;
+  const bend = Math.ceil(before / 2) * (before % 2 ? 1 : -1) * side;
+  return {
+    id, from: link.start, to: link.end, label: link.type,
+    smooth: bend ? { type: bend > 0 ? "curvedCW" : "curvedCCW", roundness: 0.3 * Math.abs(bend) } : false,
+  };
+});
+const nodes = data.entities.map((entity, id) => ({
+  id, label: `${entity.name}\n${entity.type}`,
+  color: COLOURS[types.indexOf(entity.type) % COLOURS.length],
+}));
+
+const network = new vis.Network(document.getElementById("network"), { nodes, edges }, {
+  layout: { randomSeed: 1 },
+  physics: { barnesHut: { springLength: 190, avoidOverlap: 0.3 }, stabilization: { iterations: 400 } },
+  interaction: { hover: true, selectConnectedEdges: false },
+  nodes: { shape: "dot", size: 16, font: { size: 15, color: "#101418", strokeWidth: 4, strokeColor: "#f4f5f6" } },
+  edges: {
+    arrows: "to", width: 1.5, selectionWidth: 4,
+    color: { color: "#59636d", hover: "#101418", highlight: "#e0b000" },
+    font: { size: 13, color: "#59636d", strokeWidth: 4, strokeColor: "#f4f5f6" },
+  },
+});
+// Once the layout has settled, nodes stay where the user puts them.
+network.once("stabilized", () => {
+  network.setOptions({ physics: false });
+  showWholeGraph();
+});
+
+function zoom(factor) {
+  network.moveTo({ scale: network.getScale() * factor });
+}
+function showWholeGraph() {
+  network.fit();
+  zoom(0.85); // leaves a margin, so names at the edge are not cut off
+}
+
+function element(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function describe(link) {
+  return `${data.entities[link.start].name} ${link.type} ${data.entities[link.end].name}`;
+}
+function showList(title, ids) {
+  const list = element("ul");
+  for (const id of ids) {
+    const button = element("button", describe(data.relationships[id]));
+    button.onclick = () => { network.selectEdges([id]); showEvidence(id); };
+    const item = element("li");
+    item.append(button);
+    list.append(item);
+  }
+  panel.replaceChildren(element("h2", title), list);
+}
+function showAll() {
+  showList("Relationships", edges.map((edge) => edge.id));
+}
+function addBackButton() {
+  const back = element("button", "All relationships");
+  back.onclick = () => { network.unselectAll(); showAll(); };
+  panel.append(back);
+}
+function showEvidence(id) {
+  const link = data.relationships[id];
+  const count = link.evidence.length;
+  panel.replaceChildren(
+    element("h2", describe(link)),
+    element("p", count === 1 ? "1 quote supports this link." : `${count} quotes support this link.`),
+  );
+  for (const { quote, location } of link.evidence) {
+    const block = element("blockquote", quote);
+    block.append(element("footer", location));
+    panel.append(block);
+  }
+  addBackButton();
+}
+function showEntity(id) {
+  const linked = edges.filter((edge) => edge.from === id || edge.to === id);
+  showList(`${data.entities[id].name} (${data.entities[id].type})`, linked.map((edge) => edge.id));
+  addBackButton();
+}
+network.on("click", ({ nodes, edges }) => {
+  if (nodes.length) showEntity(nodes[0]);
+  else if (edges.length) showEvidence(edges[0]);
+  else showAll();
+});
+
+document.getElementById("zoom-in").onclick = () => zoom(1.25);
+document.getElementById("zoom-out").onclick = () => zoom(0.8);
+document.getElementById("fit").onclick = showWholeGraph;
+showAll();
+</script>
+</body>
+</html>
