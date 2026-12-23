@@ -1,4 +1,4 @@
-"""The command line: kg-builder <source> [<source> ...]"""
+"""The command line: kg-builder [<source> ...]. Without a source it opens the web page."""
 
 import argparse
 import logging
@@ -6,23 +6,22 @@ import sys
 import warnings
 from collections.abc import Sequence
 
+from kg_builder import web
 from kg_builder.config import Config, ConfigError, load_config
 from kg_builder.models import RunResult
 
 OK = 0
 FAILED = 1
-NOTHING_TO_DO = 2
 STOPPED = 130  # the usual exit code after Ctrl+C
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
     """Run the command and return its exit code: 0 only if everything worked."""
     _prepare_output()
-    parser = _make_parser()
-    sources = parser.parse_args(arguments).sources
+    sources = _make_parser().parse_args(arguments).sources
     if not sources:
-        parser.print_help()
-        return NOTHING_TO_DO
+        web.serve()
+        return OK
     try:
         return _build(sources, load_config())
     except ConfigError as error:
@@ -83,7 +82,7 @@ def _make_parser() -> argparse.ArgumentParser:
         "sources",
         nargs="*",
         metavar="source",
-        help="a .txt, .md, .csv or .pdf file, or a web address",
+        help="a .txt, .md, .csv or .pdf file, or a web address; leave it out to open the web page",
     )
     return parser
 

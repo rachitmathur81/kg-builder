@@ -1,6 +1,6 @@
 import pytest
 
-from kg_builder import llm, pipeline
+from kg_builder import llm, pipeline, web
 from kg_builder.cli import main
 from kg_builder.llm import FoundRelationship, Reply
 
@@ -70,8 +70,19 @@ def test_missing_key_stops_before_any_source_is_read(monkeypatch, capsys):
     assert "Reading" not in shown.out
 
 
-def test_no_source_shows_help(capsys):
-    assert main([]) == 2
+def test_no_source_opens_the_web_page(monkeypatch):
+    opened = []
+    monkeypatch.setattr(web, "serve", lambda: opened.append(True))
+
+    assert main([]) == 0
+    assert opened == [True]
+
+
+def test_help_explains_the_command(capsys):
+    with pytest.raises(SystemExit) as stopped:
+        main(["--help"])
+
+    assert stopped.value.code == 0
 
     shown = capsys.readouterr().out
     assert "usage: kg-builder" in shown
