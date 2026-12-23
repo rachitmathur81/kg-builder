@@ -1,0 +1,30 @@
+[project]
+name = "kg-builder"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "langchain>=1.7.1",
+    "langchain-anthropic>=1.9.3",
+    "langchain-neo4j>=0.11.0",
+    "langchain-text-splitters>=1.2.0",
+    "pypdf>=6.21.4",
+    "python-dotenv>=1.2.4",
+    "pyvis>=0.3.2",
+    "rdflib>=7.6.0",
+    "trafilatura>=2.4.0",
+]
+
+[project.scripts]
+kg-builder = "kg_builder:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
