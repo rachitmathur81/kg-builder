@@ -97,7 +97,7 @@ class FailedSource:
     """A source that could not be used, and why."""
 
     source: str
-    reason: str
+    reason: str  # a full message that already names the source
 
 
 @dataclass(frozen=True)

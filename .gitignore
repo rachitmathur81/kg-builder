@@ -12,3 +12,6 @@ wheels/
 # Secrets
 .env*
 !.env.example
+
+# Results contain text from the sources
+/output/
