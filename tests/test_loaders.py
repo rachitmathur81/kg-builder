@@ -3,8 +3,8 @@ from io import BytesIO
 from urllib.error import HTTPError, URLError
 
 import pytest
-from pypdf import PageObject, PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from pdf_helper import write_pdf
+from pypdf import PageObject
 
 from kg_builder import loaders
 from kg_builder.loaders import (
@@ -176,31 +176,6 @@ def test_csv_over_the_limit_is_rejected(tmp_path):
 
     with pytest.raises(SourceError, match="over the limit of 60,000"):
         load_csv(path)
-
-
-def write_pdf(tmp_path, page_texts, password=None):
-    """Make a small PDF with one line of text per page; "" gives a blank page."""
-    writer = PdfWriter()
-    font = DictionaryObject(
-        {
-            NameObject("/Type"): NameObject("/Font"),
-            NameObject("/Subtype"): NameObject("/Type1"),
-            NameObject("/BaseFont"): NameObject("/Helvetica"),
-        }
-    )
-    for text in page_texts:
-        page = writer.add_blank_page(width=300, height=300)
-        if text:
-            fonts = DictionaryObject({NameObject("/F1"): font})
-            page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): fonts})
-            content = DecodedStreamObject()
-            content.set_data(f"BT /F1 12 Tf 20 200 Td ({text}) Tj ET".encode("ascii"))
-            page[NameObject("/Contents")] = writer._add_object(content)
-    if password:
-        writer.encrypt(password, algorithm="RC4-128")
-    path = tmp_path / "report.pdf"
-    writer.write(path)
-    return path
 
 
 def test_each_pdf_page_becomes_a_segment(tmp_path):

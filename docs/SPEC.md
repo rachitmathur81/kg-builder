@@ -2,7 +2,7 @@
 
 Status: agreed 2026-12-23.
 
-`INTENT.md` says why the project exists and what is in scope. This file says exactly how the application must behave. `ARCHITECTURE.md` will say how it is built.
+`INTENT.md` says why the project exists and what is in scope. This file says exactly how the application must behave. `ARCHITECTURE.md` says how it is built.
 
 ## 1. Terms
 - **Source:** one file or one web address.
@@ -74,7 +74,7 @@ Messages name the source, say what went wrong and what to do next. The user does
 - **Q3.** The UI and `README.md` say that source text is sent to the LLM provider, so confidential documents should not be used without permission.
 
 ## 9. Acceptance checks
-Checks 1 to 6 are automated with fake LLM replies. Check 7 is done by hand.
+Checks 1 to 6 are automated in `tests/test_acceptance.py`, with fake LLM replies. Check 7 is done by hand.
 
 1. One small example of each input type gives both output files.
 2. Two sources that name the same entity give one node, with edges traced to both sources.
