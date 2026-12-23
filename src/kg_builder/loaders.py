@@ -2,8 +2,13 @@
 
 import csv
 import io
+from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
+import trafilatura
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 from pypdf.errors import DependencyError, FileNotDecryptedError
@@ -13,9 +18,26 @@ from kg_builder.models import Location, Segment, SourceError
 MAX_PDF_PAGES = 20
 MAX_CHARACTERS = 60_000  # about 20 pages
 CHUNK_CHARACTERS = 2_000
+MAX_DOWNLOAD_BYTES = 10_000_000
+DOWNLOAD_TIMEOUT_SECONDS = 20
 
 # Where to split, best place first: paragraph, line, sentence, word, anywhere.
 SEPARATORS = ["\n\n", "\n", ". ", " ", ""]
+
+
+def load_source(source: str) -> list[Segment]:
+    """Load a file path or web address with the loader that fits it."""
+    source = source.strip()
+    if source.lower().startswith(("http://", "https://")):
+        return load_url(source)
+    path = Path(source)
+    loader = FILE_LOADERS.get(path.suffix.lower())
+    if loader is None:
+        raise SourceError(
+            f"{source}: this type is not supported. Use a {', '.join(FILE_LOADERS)} file, "
+            "or a web address that starts with http:// or https://."
+        )
+    return loader(path)
 
 
 def load_text(path: Path) -> list[Segment]:
@@ -62,6 +84,26 @@ def load_pdf(path: Path) -> list[Segment]:
     return segments
 
 
+def load_url(url: str) -> list[Segment]:
+    """Load the main content of a web page as numbered chunks."""
+    text = trafilatura.extract(_download(url), include_comments=False)
+    if not text:
+        raise SourceError(
+            f"{url}: no readable text found. The page may need JavaScript or a sign-in."
+        )
+    _check_size(text, url)
+    return _split_into_chunks(text, url)
+
+
+# Which loader handles which file type.
+FILE_LOADERS = {
+    ".txt": load_text,
+    ".md": load_text,
+    ".csv": load_csv,
+    ".pdf": load_pdf,
+}
+
+
 def _read_bytes(path: Path) -> bytes:
     if not path.is_file():
         raise SourceError(f"{path.name}: file not found. Check the path.")
@@ -91,7 +133,7 @@ def _check_size(text: str, source: str) -> None:
     if len(text) > MAX_CHARACTERS:
         raise SourceError(
             f"{source}: {len(text):,} characters is over the limit of "
-            f"{MAX_CHARACTERS:,}. Split it into smaller sources."
+            f"{MAX_CHARACTERS:,}. Use a smaller source, or split this one."
         )
 
 
@@ -115,7 +157,7 @@ def _read_pdf_pages(data: bytes, source: str) -> list[str]:
         if count > MAX_PDF_PAGES:
             raise SourceError(
                 f"{source}: {count} pages is over the limit of {MAX_PDF_PAGES}. "
-                "Split it into smaller sources."
+                "Use a smaller source, or split this one."
             )
         return [page.extract_text() for page in reader.pages]
     except SourceError:
@@ -129,6 +171,34 @@ def _read_pdf_pages(data: bytes, source: str) -> list[str]:
         raise SourceError(
             f"{source}: could not be read as a PDF. The file may be damaged."
         ) from error
+
+
+def _download(url: str) -> bytes:
+    """Fetch a web page. This is the only function that uses the internet."""
+    # Addresses may contain letters such as ü, which must be encoded first.
+    address = quote(url, safe="%/:=&?~#+!$,;'@()*[]")
+    request = Request(address, headers={"User-Agent": "Mozilla/5.0 (compatible; kg-builder)"})
+    try:
+        with urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
+            content_type = response.headers.get_content_type()
+            if content_type not in ("text/html", "application/xhtml+xml"):
+                raise SourceError(
+                    f"{url}: is not a web page ({content_type}). "
+                    "If it is a document, download it and add the file."
+                )
+            data = response.read(MAX_DOWNLOAD_BYTES + 1)
+    except HTTPError as error:
+        raise SourceError(
+            f"{url}: the site answered with error {error.code}. "
+            "Check the address, and that the page opens without signing in."
+        ) from error
+    except (OSError, HTTPException, ValueError) as error:
+        raise SourceError(
+            f"{url}: could not be reached. Check the address and your connection."
+        ) from error
+    if len(data) > MAX_DOWNLOAD_BYTES:
+        raise SourceError(f"{url}: the page is too large to download. Choose another source.")
+    return data
 
 
 def _parse_csv(text: str, source: str) -> list[list[str]]:

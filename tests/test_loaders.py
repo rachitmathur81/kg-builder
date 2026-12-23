@@ -1,14 +1,21 @@
+from email.message import Message
+from io import BytesIO
+from urllib.error import HTTPError, URLError
+
 import pytest
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
+from kg_builder import loaders
 from kg_builder.loaders import (
     CHUNK_CHARACTERS,
     MAX_CHARACTERS,
     MAX_PDF_PAGES,
     load_csv,
     load_pdf,
+    load_source,
     load_text,
+    load_url,
 )
 from kg_builder.models import Location, SourceError
 
@@ -250,3 +257,124 @@ def test_damaged_pdf_is_reported(tmp_path, content):
 def test_missing_pdf_is_reported(tmp_path):
     with pytest.raises(SourceError, match="missing.pdf: file not found"):
         load_pdf(tmp_path / "missing.pdf")
+
+
+URL = "https://example.com/news"
+ARTICLE = "Ada founded Acme in London, and the company now builds engines. " * 10
+PAGE = f"""<html><head><title>News</title></head><body>
+<nav><a href="/">Home</a> <a href="/shop">Shop menu</a></nav>
+<article><h1>Acme news</h1><p>{ARTICLE}</p></article>
+<footer>Cookie settings</footer></body></html>"""
+
+
+class FakeResponse(BytesIO):
+    """Stands in for the reply from a web server."""
+
+    def __init__(self, body, content_type="text/html; charset=utf-8"):
+        super().__init__(body)
+        self.headers = Message()
+        self.headers["Content-Type"] = content_type
+
+
+@pytest.fixture
+def web(monkeypatch):
+    """Replace the internet: call web(reply) to choose what the site answers."""
+    requested = []
+
+    def set_reply(reply):
+        def fake_urlopen(request, timeout):
+            requested.append(request.full_url)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        monkeypatch.setattr(loaders, "urlopen", fake_urlopen)
+        return requested
+
+    return set_reply
+
+
+def test_web_page_keeps_only_the_main_content(web):
+    web(FakeResponse(PAGE.encode()))
+
+    segments = load_url(URL)
+
+    text = " ".join(segment.text for segment in segments)
+    assert "Ada founded Acme in London" in text
+    assert "Shop menu" not in text
+    assert "Cookie settings" not in text
+    assert segments[0].location == Location(URL, "chunk", 1)
+
+
+def test_web_address_with_accents_is_encoded(web):
+    requested = web(FakeResponse(PAGE.encode()))
+
+    load_url("https://example.com/Zürich?q=a%20b")
+
+    assert requested == ["https://example.com/Z%C3%BCrich?q=a%20b"]
+
+
+def test_web_page_without_text_is_reported(web):
+    web(FakeResponse(b"<html><body><script>start()</script></body></html>"))
+
+    with pytest.raises(SourceError, match="no readable text found"):
+        load_url(URL)
+
+
+def test_web_page_over_the_limit_is_rejected(web):
+    paragraphs = "".join(f"<p>Paragraph {n}. {ARTICLE}</p>" for n in range(120))
+    web(FakeResponse(f"<html><body><article>{paragraphs}</article></body></html>".encode()))
+
+    with pytest.raises(SourceError, match="over the limit of 60,000"):
+        load_url(URL)
+
+
+def test_very_large_download_is_stopped(web, monkeypatch):
+    monkeypatch.setattr(loaders, "MAX_DOWNLOAD_BYTES", 100)
+    web(FakeResponse(PAGE.encode()))
+
+    with pytest.raises(SourceError, match="too large to download"):
+        load_url(URL)
+
+
+def test_link_that_is_not_a_web_page_is_reported(web):
+    web(FakeResponse(b"%PDF-1.7", content_type="application/pdf"))
+
+    with pytest.raises(SourceError, match=r"is not a web page \(application/pdf\)"):
+        load_url(URL)
+
+
+def test_error_from_the_site_is_reported(web):
+    web(HTTPError(URL, 404, "Not Found", Message(), None))
+
+    with pytest.raises(SourceError, match="error 404"):
+        load_url(URL)
+
+
+@pytest.mark.parametrize("error", [URLError("no such host"), TimeoutError()])
+def test_unreachable_site_is_reported(web, error):
+    web(error)
+
+    with pytest.raises(SourceError, match="could not be reached"):
+        load_url(URL)
+
+
+def test_load_source_picks_the_loader_by_file_type(tmp_path):
+    text = tmp_path / "NOTES.TXT"
+    text.write_text("Hello", encoding="utf-8")
+
+    assert load_source(str(text))[0].location.unit == "chunk"
+    assert load_source(str(write_csv(tmp_path, "name\nAda\n")))[0].location.unit == "row"
+    assert load_source(str(write_pdf(tmp_path, ["Hello"])))[0].location.unit == "page"
+
+
+def test_load_source_recognises_web_addresses(web):
+    web(FakeResponse(PAGE.encode()))
+
+    assert load_source(f"  {URL} ")[0].location.source == URL
+
+
+@pytest.mark.parametrize("source", ["photo.png", "www.example.com", "ftp://x.org/a", "", "README"])
+def test_load_source_rejects_other_types(source):
+    with pytest.raises(SourceError, match="not supported"):
+        load_source(source)
