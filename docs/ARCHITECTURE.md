@@ -1,6 +1,6 @@
 # Architecture (v1)
 
-Status: agreed 2026-12-23. The modules below are built in the order given in section 8.
+Status: agreed 2026-12-23. All modules in section 3 are built.
 
 `INTENT.md` says why, `SPEC.md` says what the application must do, and this file says how it is built. Codes such as (E3) refer to `SPEC.md`.
 
