@@ -14,10 +14,28 @@ class ConfigError(Exception):
 
 
 @dataclass(frozen=True)
+class Provider:
+    """A company whose LLM we can use."""
+
+    name: str
+    key_name: str
+    model_prefix: str
+
+
+ANTHROPIC = Provider("Anthropic", "ANTHROPIC_API_KEY", "claude-")
+OPENAI = Provider("OpenAI", "OPENAI_API_KEY", "gpt-")
+PROVIDERS = (ANTHROPIC, OPENAI)
+
+
+@dataclass(frozen=True)
 class Config:
     # repr=False keeps the key out of printed objects, logs and error messages.
     api_key: str = field(repr=False)
     model: str = DEFAULT_MODEL
+
+    @property
+    def provider(self) -> Provider:
+        return _provider_of(self.model)
 
 
 def load_config(env_file: Path = Path(".env")) -> Config:
@@ -27,13 +45,26 @@ def load_config(env_file: Path = Path(".env")) -> Config:
     def setting(name: str) -> str:
         return (os.environ.get(name) or from_file.get(name) or "").strip()
 
-    api_key = setting("ANTHROPIC_API_KEY")
+    model = setting("KG_MODEL") or DEFAULT_MODEL
+    provider = _provider_of(model)
+    api_key = setting(provider.key_name)
     if not api_key:
         raise ConfigError(
-            "No API key found. Copy .env.example to .env and put your key after "
-            "ANTHROPIC_API_KEY=, or set ANTHROPIC_API_KEY in the environment."
+            f"No API key found for {provider.name}, which the model {model} needs. "
+            f"Copy .env.example to .env and put your key after {provider.key_name}=, "
+            f"or set {provider.key_name} in the environment."
         )
-    return Config(api_key=api_key, model=setting("KG_MODEL") or DEFAULT_MODEL)
+    return Config(api_key=api_key, model=model)
+
+
+def _provider_of(model: str) -> Provider:
+    for provider in PROVIDERS:
+        if model.startswith(provider.model_prefix):
+            return provider
+    raise ConfigError(
+        f"The model {model} is not supported. Set KG_MODEL to a name that starts with "
+        f"{' or '.join(provider.model_prefix for provider in PROVIDERS)}."
+    )
 
 
 def _read_env_file(env_file: Path) -> dict[str, str | None]:

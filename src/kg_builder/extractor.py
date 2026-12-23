@@ -1,18 +1,11 @@
 """Ask the LLM for relationships and keep only those the source text supports."""
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-import anthropic
-from langchain_anthropic import ChatAnthropic
-from pydantic import BaseModel, Field
-
-from kg_builder.config import Config
+from kg_builder.llm import AskLLM, FoundRelationship, LLMError
 from kg_builder.models import Entity, Evidence, Relationship, Segment, SourceError
-
-MAX_REPLY_TOKENS = 16_000
-REPLY_TIMEOUT_SECONDS = 180
 
 INSTRUCTIONS = """\
 You extract relationships between named things from text, to build a knowledge graph.
@@ -29,32 +22,6 @@ For each relationship that the text states:
 
 Leave out anything you only know from elsewhere or would have to guess. If the text states no
 relationships, return an empty list."""
-
-
-class FoundRelationship(BaseModel):
-    """One relationship as the LLM reports it, before it is checked."""
-
-    start_name: str
-    start_type: str
-    relationship_type: str
-    end_name: str
-    end_type: str
-    segment_number: int = Field(description="Number of the segment that holds the quote")
-    quote: str = Field(description="Exact words copied from that segment")
-
-
-class Reply(BaseModel):
-    """The structure that the LLM must answer in."""
-
-    relationships: list[FoundRelationship]
-
-
-class LLMError(Exception):
-    """The LLM gave no usable answer."""
-
-
-# Takes a prompt and returns the reply. Tests pass in a fake one.
-AskLLM = Callable[[str], Reply]
 
 
 @dataclass(frozen=True)
@@ -79,42 +46,6 @@ def extract(
     checked = [_check(found, batch) for found in reply.relationships]
     kept = tuple(relationship for relationship in checked if relationship)
     return Extraction(kept, dropped_count=len(checked) - len(kept))
-
-
-def connect(config: Config) -> AskLLM:
-    """Return a function that sends a prompt to Claude."""
-    model = ChatAnthropic(
-        model=config.model,
-        api_key=config.api_key,
-        max_tokens=MAX_REPLY_TOKENS,
-        timeout=REPLY_TIMEOUT_SECONDS,
-    ).with_structured_output(Reply, method="json_schema", include_raw=True)
-
-    def ask(prompt: str) -> Reply:
-        try:
-            result = model.invoke([("system", INSTRUCTIONS), ("human", prompt)])
-        except anthropic.AuthenticationError as error:
-            raise LLMError("the API key was not accepted. Check it in .env.") from error
-        except anthropic.RateLimitError as error:
-            raise LLMError("the LLM is over its rate limit. Wait a minute and retry.") from error
-        except anthropic.APIStatusError as error:
-            raise LLMError(f"the LLM call failed: {error.message}") from error
-        except anthropic.APIConnectionError as error:
-            raise LLMError("the LLM could not be reached. Check your connection.") from error
-        return _read_reply(result)
-
-    return ask
-
-
-def _read_reply(result: dict) -> Reply:
-    stop_reason = result["raw"].response_metadata.get("stop_reason")
-    if stop_reason == "refusal":
-        raise LLMError("the LLM declined to analyse this text.")
-    if stop_reason == "max_tokens":
-        raise LLMError("the LLM's answer was too long and was cut off. Use a smaller source.")
-    if result["parsed"] is None:
-        raise LLMError("the LLM's answer was not in the expected form. Try again.")
-    return result["parsed"]
 
 
 def _build_prompt(batch: Sequence[Segment], earlier: Sequence[Relationship]) -> str:

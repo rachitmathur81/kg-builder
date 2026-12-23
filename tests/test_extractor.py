@@ -1,11 +1,7 @@
-import anthropic
-import httpx2
 import pytest
-from langchain_core.messages import AIMessage
 
-from kg_builder import extractor
-from kg_builder.config import Config
-from kg_builder.extractor import FoundRelationship, LLMError, Reply, connect, extract
+from kg_builder.extractor import extract
+from kg_builder.llm import FoundRelationship, LLMError, Reply
 from kg_builder.models import (
     Entity,
     Evidence,
@@ -124,65 +120,3 @@ def test_llm_failure_names_the_source():
 
     with pytest.raises(SourceError, match="report.pdf: the LLM could not be reached"):
         extract(BATCH, failing_llm)
-
-
-# The tests below cover connect(), with a stand-in for the LangChain model.
-
-
-@pytest.fixture
-def claude(monkeypatch):
-    """Call claude(outcome) to choose what the model returns or raises."""
-
-    def set_outcome(outcome):
-        class FakeModel:
-            def __init__(self, **settings):
-                pass
-
-            def with_structured_output(self, schema, **settings):
-                return self
-
-            def invoke(self, messages):
-                if isinstance(outcome, Exception):
-                    raise outcome
-                return outcome
-
-        monkeypatch.setattr(extractor, "ChatAnthropic", FakeModel)
-        return connect(Config(api_key="not-a-real-key"))
-
-    return set_outcome
-
-
-def model_result(parsed, stop_reason="end_turn"):
-    raw = AIMessage("", response_metadata={"stop_reason": stop_reason})
-    return {"raw": raw, "parsed": parsed, "parsing_error": None}
-
-
-def status_error(kind, status):
-    response = httpx2.Response(status, request=httpx2.Request("POST", "https://example.com"))
-    return kind("credit balance is too low", response=response, body=None)
-
-
-def test_good_reply_is_returned(claude):
-    reply = Reply(relationships=[found()])
-
-    assert claude(model_result(reply))("prompt") == reply
-
-
-@pytest.mark.parametrize(
-    ("outcome", "message"),
-    [
-        (model_result(None, "refusal"), "declined"),
-        (model_result(None, "max_tokens"), "cut off"),
-        (model_result(None), "not in the expected form"),
-        (status_error(anthropic.AuthenticationError, 401), "key was not accepted"),
-        (status_error(anthropic.RateLimitError, 429), "rate limit"),
-        (status_error(anthropic.BadRequestError, 400), "credit balance is too low"),
-        (
-            anthropic.APIConnectionError(request=httpx2.Request("POST", "https://example.com")),
-            "could not be reached",
-        ),
-    ],
-)
-def test_problems_are_explained(claude, outcome, message):
-    with pytest.raises(LLMError, match=message):
-        claude(outcome)("prompt")

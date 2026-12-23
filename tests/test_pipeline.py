@@ -4,7 +4,7 @@ import pytest
 import rdflib
 from rdflib import RDF
 
-from kg_builder.extractor import FoundRelationship, LLMError, Reply
+from kg_builder.llm import FoundRelationship, LLMError, Reply
 from kg_builder.pipeline import _new_folder, run
 
 FACTS = {

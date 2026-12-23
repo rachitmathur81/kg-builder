@@ -17,6 +17,7 @@ Status: agreed 2026-12-23.
 - **S3.** Both ways give the same result for the same sources and the same LLM replies.
 - **S4.** The UI is only reachable from the user's own computer.
 - **S5.** The LLM API key is read from the environment or `.env`. It is never shown, logged or written to an output.
+- **S6.** The user can choose a Claude or an OpenAI model with `KG_MODEL`. The model name decides the provider, and only that provider's key is needed. The default is Claude Opus 5.6.
 
 ## 3. Inputs
 | Type | Accepted as | Location recorded in evidence |

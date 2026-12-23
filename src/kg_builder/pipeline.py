@@ -8,8 +8,9 @@ from pathlib import Path
 from kg_builder.batching import make_batches
 from kg_builder.export_html import write_html
 from kg_builder.export_ttl import write_ttl
-from kg_builder.extractor import AskLLM, Extraction, extract
+from kg_builder.extractor import Extraction, extract
 from kg_builder.graph import build_graph
+from kg_builder.llm import AskLLM
 from kg_builder.loaders import load_source
 from kg_builder.models import FailedSource, Relationship, RunResult, SourceError
 

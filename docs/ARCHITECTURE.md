@@ -39,10 +39,11 @@ All in `src/kg_builder/`. Each has a matching test file.
 | Module | Responsibility |
 |---|---|
 | `models.py` | The dataclasses above, and `SourceError` for problems the user can act on |
-| `config.py` | Reads the API key and model name from the environment or `.env` (S5) |
+| `config.py` | Reads the model name and the matching API key from the environment or `.env` (S5, S6) |
 | `loaders.py` | One loader per input type; checks type, size and empty content (I1 to I5) |
 | `batching.py` | Groups small segments so that one LLM call covers several |
-| `extractor.py` | Builds the prompt, calls the LLM, checks each quote (E1 to E3) |
+| `llm.py` | Connects to Anthropic or OpenAI, and turns their failures into clear messages |
+| `extractor.py` | Builds the prompt, asks the LLM, checks each quote (E1 to E3) |
 | `graph.py` | Merges entities and relationships (M1 to M4) |
 | `export_html.py` | Writes `graph.html` (O2, O3, O5) |
 | `export_ttl.py` | Writes `ontology.ttl` (O4) |
@@ -50,7 +51,7 @@ All in `src/kg_builder/`. Each has a matching test file.
 | `cli.py` | Command line, exit codes (S2, X2); starts the UI when no source is given |
 | `web.py` | Local web UI (S1, S4) |
 
-Only `loaders.py` fetches web pages, and only `extractor.py` talks to the LLM. Everything else is tested without either.
+Only `loaders.py` fetches web pages, and only `llm.py` talks to an LLM. Everything else is tested without either.
 
 ## 4. How the main steps work
 
@@ -88,14 +89,14 @@ Each entity type becomes a class and each relationship type a property. Each rel
 |---|---|---|---|
 | D1 | Local web page using Flask | Small, easy to test, and teaches how the web works | Streamlit: less code, but hides how it works. Desktop window: harder to test |
 | D2 | Own HTML template with vis-network, not `pyvis` | The `pyvis` 0.3.2 template loads Bootstrap from the internet and can insert popup text as HTML, which conflicts with O2 and O5 | `pyvis`: less code to write |
-| D3 | LLM access through `langchain-anthropic` only | Already a dependency, and gives structured replies | The `anthropic` SDK directly: fewer layers |
+| D3 | LLM access through `langchain-anthropic` and `langchain-openai`, both inside `llm.py` | One way to ask for structured replies from two providers, so models can be compared on the same source | Each provider's own SDK: fewer layers, but two sets of code |
 | D4 | Structured replies use `method="json_schema"` | Claude Opus 5.6 rejects forced tool calls, which are the basis of LangChain's default method | Parsing free text: fragile |
 | D5 | Default model `claude-opus-5-6`, changeable with `KG_MODEL` | Best starting quality; a cheaper model can be compared later | A cheaper default |
 | D6 | The LLM is passed in to the extractor | Tests pass in a fake, so no real LLM is called (Q1) | Patching the library in tests |
 | D7 | Batches run one at a time | Consistent types and simple progress | Parallel calls: faster, less consistent |
 
 ## 6. Dependency changes
-- Add: `flask`. Also `jinja2`, `anthropic` and `pydantic`, which other packages already bring in but our code imports directly.
+- Add: `flask` and `langchain-openai`. Also `jinja2`, `anthropic`, `openai` and `pydantic`, which other packages already bring in but our code imports directly.
 - Remove: `langchain-neo4j` (no database in v1), `pyvis` (D2), and `langchain` (only `langchain-anthropic` and `langchain-text-splitters` are needed).
 - Copy into the project: the vis-network script, with its licence.
 

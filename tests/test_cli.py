@@ -1,8 +1,8 @@
 import pytest
 
-from kg_builder import extractor, pipeline
+from kg_builder import llm, pipeline
 from kg_builder.cli import main
-from kg_builder.extractor import FoundRelationship, Reply
+from kg_builder.llm import FoundRelationship, Reply
 
 
 @pytest.fixture(autouse=True)
@@ -10,7 +10,8 @@ def workplace(tmp_path, monkeypatch):
     """Run each test in an empty folder, with a fake key and a fake LLM."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-real-key")
-    monkeypatch.setattr(extractor, "connect", lambda config: fake_llm)
+    monkeypatch.delenv("KG_MODEL", raising=False)
+    monkeypatch.setattr(llm, "connect", lambda config, instructions: fake_llm)
     (tmp_path / "a.txt").write_text("Ada founded Acme.", encoding="utf-8")
     (tmp_path / "dull.txt").write_text("Nothing here.", encoding="utf-8")
     return tmp_path
@@ -74,7 +75,7 @@ def test_no_source_shows_help(capsys):
 
     shown = capsys.readouterr().out
     assert "usage: kg-builder" in shown
-    assert "sent to Anthropic" in shown
+    assert "Anthropic or OpenAI" in " ".join(shown.split())  # the text may wrap
 
 
 @pytest.mark.parametrize(
@@ -92,3 +93,12 @@ def test_interruptions_are_explained(monkeypatch, capsys, error, code, message):
 
     assert main(["a.txt"]) == code
     assert message in capsys.readouterr().err
+
+
+def test_user_is_told_which_company_receives_the_text(monkeypatch, capsys):
+    monkeypatch.setenv("KG_MODEL", "gpt-test")
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
+
+    main(["a.txt"])
+
+    assert "sent to OpenAI" in capsys.readouterr().out

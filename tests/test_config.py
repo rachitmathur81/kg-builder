@@ -2,7 +2,7 @@ import traceback
 
 import pytest
 
-from kg_builder.config import DEFAULT_MODEL, ConfigError, load_config
+from kg_builder.config import ANTHROPIC, DEFAULT_MODEL, OPENAI, ConfigError, load_config
 
 FAKE_KEY = "not-a-real-key"
 
@@ -10,8 +10,8 @@ FAKE_KEY = "not-a-real-key"
 @pytest.fixture(autouse=True)
 def clean_environment(monkeypatch):
     """Keep settings on the developer's own computer out of the tests."""
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("KG_MODEL", raising=False)
+    for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "KG_MODEL"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
@@ -20,12 +20,13 @@ def env_file(tmp_path):
 
 
 def test_settings_are_read_from_the_env_file(env_file):
-    env_file.write_text(f"ANTHROPIC_API_KEY={FAKE_KEY}\nKG_MODEL=some-model\n", encoding="utf-8")
+    env_file.write_text(f"ANTHROPIC_API_KEY={FAKE_KEY}\nKG_MODEL=claude-test\n", encoding="utf-8")
 
     config = load_config(env_file)
 
     assert config.api_key == FAKE_KEY
-    assert config.model == "some-model"
+    assert config.model == "claude-test"
+    assert config.provider is ANTHROPIC
 
 
 def test_model_has_a_default(env_file):
@@ -76,3 +77,29 @@ def test_key_is_hidden_when_the_config_is_printed(env_file):
     env_file.write_text(f"ANTHROPIC_API_KEY={FAKE_KEY}\n", encoding="utf-8")
 
     assert FAKE_KEY not in repr(load_config(env_file))
+
+
+def test_model_name_decides_which_key_is_used(env_file):
+    env_file.write_text(
+        f"ANTHROPIC_API_KEY=other\nOPENAI_API_KEY={FAKE_KEY}\nKG_MODEL=gpt-test\n",
+        encoding="utf-8",
+    )
+
+    config = load_config(env_file)
+
+    assert config.provider is OPENAI
+    assert config.api_key == FAKE_KEY
+
+
+def test_key_for_the_wrong_provider_is_explained(env_file):
+    env_file.write_text(f"ANTHROPIC_API_KEY={FAKE_KEY}\nKG_MODEL=gpt-test\n", encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="No API key found for OpenAI.*gpt-test.*OPENAI_API_KEY"):
+        load_config(env_file)
+
+
+def test_unknown_model_is_reported(env_file):
+    env_file.write_text("KG_MODEL=llama-test\n", encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="llama-test is not supported.*claude- or gpt-"):
+        load_config(env_file)

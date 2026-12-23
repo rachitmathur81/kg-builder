@@ -36,16 +36,17 @@ def main(arguments: Sequence[str] | None = None) -> int:
 
 
 def _build(sources: Sequence[str], config: Config) -> int:
-    print("Starting...", flush=True)
-    # Imported here because the LLM library takes seconds to load, and help and
+    print(f"Starting. The text of your sources is sent to {config.provider.name}.", flush=True)
+    # Imported here because these modules take seconds to load, and help and
     # settings errors should appear at once.
-    from kg_builder.extractor import connect
+    from kg_builder.extractor import INSTRUCTIONS
+    from kg_builder.llm import connect
     from kg_builder.pipeline import Progress, run
 
     def show(progress: Progress) -> None:
         print(f"[{progress.fraction:4.0%}] {progress.source}: {progress.message}", flush=True)
 
-    result = run(sources, connect(config), report=show)
+    result = run(sources, connect(config, INSTRUCTIONS), report=show)
     print()
     print(_summary(result))
     return OK if result.output_folder and not result.failed_sources else FAILED
@@ -74,7 +75,8 @@ def _make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kg-builder",
         description="Turn documents and web pages into a knowledge graph.",
-        epilog="The text of your sources is sent to Anthropic for analysis. "
+        epilog="The text of your sources is sent to the company whose model you use, "
+        "Anthropic or OpenAI. "
         "Do not use confidential documents without permission.",
     )
     parser.add_argument(
