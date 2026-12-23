@@ -1,9 +1,13 @@
 import pytest
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from kg_builder.loaders import (
     CHUNK_CHARACTERS,
     MAX_CHARACTERS,
+    MAX_PDF_PAGES,
     load_csv,
+    load_pdf,
     load_text,
 )
 from kg_builder.models import Location, SourceError
@@ -165,3 +169,84 @@ def test_csv_over_the_limit_is_rejected(tmp_path):
 
     with pytest.raises(SourceError, match="over the limit of 60,000"):
         load_csv(path)
+
+
+def write_pdf(tmp_path, page_texts, password=None):
+    """Make a small PDF with one line of text per page; "" gives a blank page."""
+    writer = PdfWriter()
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    for text in page_texts:
+        page = writer.add_blank_page(width=300, height=300)
+        if text:
+            fonts = DictionaryObject({NameObject("/F1"): font})
+            page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): fonts})
+            content = DecodedStreamObject()
+            content.set_data(f"BT /F1 12 Tf 20 200 Td ({text}) Tj ET".encode("ascii"))
+            page[NameObject("/Contents")] = writer._add_object(content)
+    if password:
+        writer.encrypt(password, algorithm="RC4-128")
+    path = tmp_path / "report.pdf"
+    writer.write(path)
+    return path
+
+
+def test_each_pdf_page_becomes_a_segment(tmp_path):
+    path = write_pdf(tmp_path, ["Ada founded Acme.", "Acme is in London."])
+
+    segments = load_pdf(path)
+
+    assert [segment.text.strip() for segment in segments] == [
+        "Ada founded Acme.",
+        "Acme is in London.",
+    ]
+    assert segments[0].location == Location("report.pdf", "page", 1)
+    assert segments[1].location == Location("report.pdf", "page", 2)
+
+
+def test_pdf_blank_pages_are_skipped_but_still_counted(tmp_path):
+    segments = load_pdf(write_pdf(tmp_path, ["", "Ada founded Acme."]))
+
+    assert [segment.location.number for segment in segments] == [2]
+
+
+def test_pdf_without_text_is_reported_as_scanned(tmp_path):
+    with pytest.raises(SourceError, match="report.pdf: has no selectable text"):
+        load_pdf(write_pdf(tmp_path, ["", ""]))
+
+
+def test_pdf_at_the_page_limit_is_accepted(tmp_path):
+    assert len(load_pdf(write_pdf(tmp_path, ["Hello"] * MAX_PDF_PAGES))) == 20
+
+
+def test_pdf_over_the_page_limit_is_rejected(tmp_path):
+    path = write_pdf(tmp_path, ["Hello"] * (MAX_PDF_PAGES + 1))
+
+    with pytest.raises(SourceError, match="21 pages is over the limit of 20"):
+        load_pdf(path)
+
+
+def test_pdf_with_a_password_is_reported(tmp_path):
+    path = write_pdf(tmp_path, ["Secret"], password="test-only")
+
+    with pytest.raises(SourceError, match="report.pdf: is protected"):
+        load_pdf(path)
+
+
+@pytest.mark.parametrize("content", [b"", b"this is not a PDF"])
+def test_damaged_pdf_is_reported(tmp_path, content):
+    path = tmp_path / "broken.pdf"
+    path.write_bytes(content)
+
+    with pytest.raises(SourceError, match="broken.pdf: could not be read as a PDF"):
+        load_pdf(path)
+
+
+def test_missing_pdf_is_reported(tmp_path):
+    with pytest.raises(SourceError, match="missing.pdf: file not found"):
+        load_pdf(tmp_path / "missing.pdf")

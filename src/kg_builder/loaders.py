@@ -5,9 +5,12 @@ import io
 from pathlib import Path
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from pypdf import PdfReader
+from pypdf.errors import DependencyError, FileNotDecryptedError
 
 from kg_builder.models import Location, Segment, SourceError
 
+MAX_PDF_PAGES = 20
 MAX_CHARACTERS = 60_000  # about 20 pages
 CHUNK_CHARACTERS = 2_000
 
@@ -43,20 +46,43 @@ def load_csv(path: Path) -> list[Segment]:
     return segments
 
 
-def _read_utf8(path: Path) -> str:
+def load_pdf(path: Path) -> list[Segment]:
+    """Load a .pdf file as one segment per page that has text."""
+    pages = _read_pdf_pages(_read_bytes(path), path.name)
+    segments = [
+        Segment(text, Location(path.name, "page", number))
+        for number, text in enumerate(pages, start=1)
+        if text.strip()
+    ]
+    if not segments:
+        raise SourceError(
+            f"{path.name}: has no selectable text. Scanned PDFs are not supported. "
+            "Try a version with selectable text."
+        )
+    return segments
+
+
+def _read_bytes(path: Path) -> bytes:
     if not path.is_file():
         raise SourceError(f"{path.name}: file not found. Check the path.")
     try:
-        # utf-8-sig also accepts the invisible marker some Windows apps add.
-        return path.read_text(encoding="utf-8-sig")
-    except UnicodeDecodeError as error:
-        raise SourceError(
-            f"{path.name}: not readable as UTF-8 text. Save it as UTF-8 and try again."
-        ) from error
+        return path.read_bytes()
     except OSError as error:
         raise SourceError(
             f"{path.name}: could not be opened. Check that you have permission to read it."
         ) from error
+
+
+def _read_utf8(path: Path) -> str:
+    try:
+        # utf-8-sig also accepts the invisible marker some Windows apps add.
+        text = _read_bytes(path).decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise SourceError(
+            f"{path.name}: not readable as UTF-8 text. Save it as UTF-8 and try again."
+        ) from error
+    # Windows and old Mac line endings become plain ones.
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _check_size(text: str, source: str) -> None:
@@ -80,6 +106,29 @@ def _split_into_chunks(text: str, source: str) -> list[Segment]:
         Segment(text=chunk, location=Location(source, "chunk", number))
         for number, chunk in enumerate(splitter.split_text(text), start=1)
     ]
+
+
+def _read_pdf_pages(data: bytes, source: str) -> list[str]:
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        count = len(reader.pages)
+        if count > MAX_PDF_PAGES:
+            raise SourceError(
+                f"{source}: {count} pages is over the limit of {MAX_PDF_PAGES}. "
+                "Split it into smaller sources."
+            )
+        return [page.extract_text() for page in reader.pages]
+    except SourceError:
+        raise
+    except (FileNotDecryptedError, DependencyError) as error:
+        raise SourceError(
+            f"{source}: is protected or encrypted. Save an unprotected copy and try again."
+        ) from error
+    except Exception as error:
+        # Damaged PDFs make pypdf fail in many ways, so this catch is broad on purpose.
+        raise SourceError(
+            f"{source}: could not be read as a PDF. The file may be damaged."
+        ) from error
 
 
 def _parse_csv(text: str, source: str) -> list[list[str]]:
