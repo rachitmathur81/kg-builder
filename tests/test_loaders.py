@@ -1,6 +1,11 @@
 import pytest
 
-from kg_builder.loaders import CHUNK_CHARACTERS, MAX_CHARACTERS, load_text
+from kg_builder.loaders import (
+    CHUNK_CHARACTERS,
+    MAX_CHARACTERS,
+    load_csv,
+    load_text,
+)
 from kg_builder.models import Location, SourceError
 
 
@@ -89,3 +94,74 @@ def test_file_over_the_limit_is_rejected_with_both_sizes(tmp_path):
 
     with pytest.raises(SourceError, match="60,001 characters.*60,000"):
         load_text(path)
+
+
+def write_csv(tmp_path, content):
+    path = tmp_path / "people.csv"
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def test_each_csv_row_becomes_a_segment(tmp_path):
+    path = write_csv(tmp_path, "name,employer\nAda,Acme\nZoë,Tern\n")
+
+    segments = load_csv(path)
+
+    assert [segment.text for segment in segments] == [
+        "name: Ada; employer: Acme",
+        "name: Zoë; employer: Tern",
+    ]
+    assert segments[0].location == Location("people.csv", "row", 2)
+    assert segments[1].location == Location("people.csv", "row", 3)
+
+
+def test_csv_blank_rows_are_skipped_but_still_counted(tmp_path):
+    path = write_csv(tmp_path, "name,employer\n\n,\nAda,Acme\n")
+
+    segments = load_csv(path)
+
+    assert len(segments) == 1
+    assert segments[0].location.number == 4
+
+
+def test_csv_empty_cells_are_left_out(tmp_path):
+    path = write_csv(tmp_path, "name,employer,city\nAda,,London\n")
+
+    assert load_csv(path)[0].text == "name: Ada; city: London"
+
+
+def test_csv_values_may_contain_commas_and_line_breaks(tmp_path):
+    path = write_csv(tmp_path, 'name,note\nAda,"first, second\nthird"\nBob,hi\n')
+
+    segments = load_csv(path)
+
+    assert segments[0].text == "name: Ada; note: first, second\nthird"
+    assert segments[1].location.number == 3
+
+
+def test_csv_value_without_a_column_name_is_kept(tmp_path):
+    path = write_csv(tmp_path, "name,\nAda,Acme,London\n")
+
+    assert load_csv(path)[0].text == "name: Ada; column 2: Acme; column 3: London"
+
+
+@pytest.mark.parametrize("content", ["", "name,employer\n", "name,employer\n,\n"])
+def test_csv_without_data_rows_is_reported(tmp_path, content):
+    path = write_csv(tmp_path, content)
+
+    with pytest.raises(SourceError, match="people.csv: has no data rows"):
+        load_csv(path)
+
+
+def test_csv_with_an_unclosed_quote_is_reported(tmp_path):
+    path = write_csv(tmp_path, 'name,employer\nAda,"Acme\nBob,Tern\n')
+
+    with pytest.raises(SourceError, match="people.csv: not a valid CSV file"):
+        load_csv(path)
+
+
+def test_csv_over_the_limit_is_rejected(tmp_path):
+    path = write_csv(tmp_path, "note\n" + "some words\n" * 6_000)
+
+    with pytest.raises(SourceError, match="over the limit of 60,000"):
+        load_csv(path)

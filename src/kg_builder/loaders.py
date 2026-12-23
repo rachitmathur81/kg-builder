@@ -1,5 +1,7 @@
 """Turn a source into segments of text that remember where they came from."""
 
+import csv
+import io
 from pathlib import Path
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -18,6 +20,27 @@ def load_text(path: Path) -> list[Segment]:
     text = _read_utf8(path)
     _check_size(text, path.name)
     return _split_into_chunks(text, path.name)
+
+
+def load_csv(path: Path) -> list[Segment]:
+    """Load a .csv file with a header row as one segment per data row.
+
+    Rows are numbered as a spreadsheet shows them, so the header is row 1.
+    """
+    rows = _parse_csv(_read_utf8(path), path.name)
+    header = rows[0] if rows else []
+    segments = []
+    for number, row in enumerate(rows[1:], start=2):
+        text = _row_to_text(header, row)
+        if text:
+            segments.append(Segment(text, Location(path.name, "row", number)))
+    if not segments:
+        raise SourceError(
+            f"{path.name}: has no data rows. "
+            "It needs a header row and at least one row below it."
+        )
+    _check_size("\n".join(segment.text for segment in segments), path.name)
+    return segments
 
 
 def _read_utf8(path: Path) -> str:
@@ -57,3 +80,25 @@ def _split_into_chunks(text: str, source: str) -> list[Segment]:
         Segment(text=chunk, location=Location(source, "chunk", number))
         for number, chunk in enumerate(splitter.split_text(text), start=1)
     ]
+
+
+def _parse_csv(text: str, source: str) -> list[list[str]]:
+    try:
+        # strict reports damaged quoting instead of guessing what was meant.
+        return list(csv.reader(io.StringIO(text, newline=""), strict=True))
+    except csv.Error as error:
+        raise SourceError(
+            f"{source}: not a valid CSV file ({error}). "
+            "Check for missing or extra quote marks."
+        ) from error
+
+
+def _row_to_text(header: list[str], row: list[str]) -> str:
+    """Pair each value with its column name, leaving out empty cells."""
+    pairs = []
+    for index, value in enumerate(row):
+        if not value.strip():
+            continue
+        name = header[index].strip() if index < len(header) else ""
+        pairs.append(f"{name or f'column {index + 1}'}: {value.strip()}")
+    return "; ".join(pairs)
