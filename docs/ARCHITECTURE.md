@@ -95,7 +95,7 @@ Each entity type becomes a class and each relationship type a property. Each rel
 | D7 | Batches run one at a time | Consistent types and simple progress | Parallel calls: faster, less consistent |
 
 ## 6. Dependency changes
-- Add: `flask` (which brings `jinja2`).
+- Add: `flask` (which brings `jinja2`), and `anthropic` and `pydantic`, which `langchain-anthropic` already uses but the extractor now imports directly.
 - Remove: `langchain-neo4j` (no database in v1), `pyvis` (D2), and `langchain` (only `langchain-anthropic` and `langchain-text-splitters` are needed).
 - Copy into the project: the vis-network script, with its licence.
 
